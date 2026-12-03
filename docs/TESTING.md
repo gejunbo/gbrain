@@ -42,19 +42,24 @@ and prints it. In CI, each red job's step summary lists the failing tests with a
 
 ## CI runner capacity
 
-Repository-owned Linux validation jobs use ephemeral Ubicloud runners pinned to
-Ubuntu 24.04. The Ubicloud Managed Runners GitHub App must have access to this
-repository and active billing in its connected project; runner labels alone do
-not grant access. No Ubicloud API token is passed to workflow jobs.
+The Release gate chain — Test, E2E Tests and the workflows they call
+(`native-locks`, `persistence-validation`, `stress`) — runs on GitHub-hosted
+runners in this fork, because its Ubicloud-managed runners are not attached to
+it and the release gate waits on those two runs. Everything else keeps the
+ephemeral Ubicloud runners pinned to Ubuntu 24.04 described below. The Ubicloud
+Managed Runners GitHub App must have access to this repository and active
+billing in its connected project; runner labels alone do not grant access. No
+Ubicloud API token is passed to workflow jobs.
 
 | Workload | Runner | Capacity |
 | --- | --- | --- |
-| PgBouncer/RLS deployment matrix, unit shards, slow and eval jobs, BrainBench, admin browser, shared-skills compatibility, read latency, native Linux cells, OpenClaw startup, JSONB parity, PR serial pool, E2E backend matrix, Tier 2, coverage reports and Semgrep | `ubicloud-standard-4-ubuntu-2404` | 4 vCPU, 16 GB RAM |
-| Nightly coverage serial pool, `verify`, E2E graduation shards | `ubicloud-standard-8-ubuntu-2404` | 8 vCPU, 32 GB RAM |
-| E2E Tier 1 (its CLI `init` spawns exceed their timeouts on 4 vCPUs), label-gated and nightly heavy-tests jobs | `ubicloud-standard-16-ubuntu-2404` | 16 vCPU, 64 GB RAM |
-| Label-gated heavy test suite | `ubicloud-standard-30-ubuntu-2404` | 30 vCPU, 120 GB RAM |
-| Native ARM64 glibc and musl tests | `ubicloud-standard-4-arm-ubuntu-2404` | 4 vCPU |
-| Selected E2E (one Bun process each), persistence soak, reconciliation crashes, planning, status aggregation, dependency audit, gitleaks, security regressions and actionlint | `ubicloud-standard-2-ubuntu-2404` | 2 vCPU, 8 GB RAM |
+| Gate chain: unit shards, slow and eval jobs, BrainBench, admin browser, shared-skills compatibility, read latency, native Linux cells, JSONB parity, serial pool, E2E backend matrix, Tier 1 and Tier 2, graduation shards, coverage reports, persistence lanes, `verify`, planning and status aggregation | `ubuntu-latest` | 4 vCPU, 16 GB RAM |
+| Gate chain native ARM64 glibc and musl cells | `ubuntu-24.04-arm` | 4 vCPU |
+| Outside the chain: migration and soak jobs | `ubicloud-standard-4-ubuntu-2404` | 4 vCPU, 16 GB RAM |
+| Outside the chain: nightly coverage serial pool, `verify`, E2E graduation shards | `ubicloud-standard-8-ubuntu-2404` | 8 vCPU, 32 GB RAM |
+| Outside the chain: label-gated and nightly heavy-tests jobs | `ubicloud-standard-16-ubuntu-2404` | 16 vCPU, 64 GB RAM |
+| Outside the chain: label-gated heavy test suite | `ubicloud-standard-30-ubuntu-2404` | 30 vCPU, 120 GB RAM |
+| Outside the chain: actionlint, Semgrep, OpenClaw startup | `ubicloud-standard-2-ubuntu-2404` | 2 vCPU, 8 GB RAM |
 
 macOS and Windows matrices stay on GitHub-hosted runners. Release building and
 publishing also stay unchanged. The pinned upstream OSV reusable workflow does
