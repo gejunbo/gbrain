@@ -35,8 +35,13 @@ name: Release
 # and the job fails with the next step; master push runs are keyed by commit,
 # so no newer push cancels them, and no later commit is published in the
 # release commit's place (it may carry unreleased changes under the same
-# VERSION). workflow_dispatch backfills only while master HEAD is the release
-# commit (the commit that last changed VERSION); otherwise it refuses and names
+# VERSION). A push whose head is not the release commit (a batched push that
+# carried the release commit plus later commits) publishes nothing: `version`
+# reports head_is_release=false and ci-gate is skipped, not failed, because the
+# later commits carry their own changelog.d fragments under that same VERSION
+# and no Test or E2E push run names the release commit to gate.
+# workflow_dispatch backfills only while master HEAD is the release commit
+# (the commit that last changed VERSION); otherwise it refuses and names
 # the re-run of that commit's push Release run.
 #
 # Releases per batch (docs/RELEASING.md#releases-per-batch): PRs land with
@@ -74,8 +79,22 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       exists: ${{ steps.v.outputs.exists }}
+      head_is_release: ${{ steps.head.outputs.head_is_release }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          # One parent, to tell the release commit from a later commit riding on top of it.
+          fetch-depth: 2
+      - id: head
+        name: Check whether the pushed head is the release commit
+        run: |
+          if git rev-parse --verify -q 'HEAD^' >/dev/null && [ -n "$(git diff --name-only HEAD^ HEAD -- VERSION)" ]; then
+            echo "head_is_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "head_is_release=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to release from this push: $(git rev-parse --short HEAD) does not change VERSION."
+            echo "The release commit is earlier in this push, later commits carry their own changelog.d fragments under this VERSION, and no Test or E2E push run names the release commit, so it publishes from a push whose head is that commit (or from the next release, gstack-release-stamp open)."
+          fi
       - id: v
         name: Read VERSION and check for an existing complete release
         env:
@@ -106,7 +125,8 @@ jobs:
   ci-gate:
     needs: version
     # Skipped on a dry run: its publish output is then empty, never 'true', and every publishing job needs 'true'.
-    if: needs.version.outputs.exists == 'false' && !inputs.addon_dry_run
+    # Skipped on a push whose head is not the release commit: nothing is released from a later commit's place.
+    if: needs.version.outputs.exists == 'false' && !inputs.addon_dry_run && (github.event_name != 'push' || needs.version.outputs.head_is_release == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:

@@ -687,6 +687,12 @@ succeed on the release commit.
   `gh run rerun <id>`. Master push runs are keyed by commit, so a newer push
   no longer cancels them; and between releases many master commits share one
   VERSION, so the gate never follows to a later commit.
+- **A push whose head is not the release commit** (a batched push that carried
+  the release commit plus later commits) publishes nothing and skips
+  `ci-gate` instead of failing it: the later commits carry their own
+  `changelog.d` fragments under the same VERSION, and no Test or E2E push run
+  names the release commit to gate. Push a release commit as the head of its
+  own push to publish it.
 - **Backfill:** `gh workflow run release.yml --ref master` gates and publishes
   master HEAD's VERSION only while HEAD is the release commit (the
   first-parent commit that last changed VERSION): between releases a later

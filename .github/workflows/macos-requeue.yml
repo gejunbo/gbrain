@@ -1,0 +1,72 @@
+name: macOS re-queue after a runner-capacity cancellation
+
+# GitHub's macOS arm64 hosted runners are capacity limited. When it cannot place a
+# job within about 15 minutes, GitHub cancels it with "The job was not acquired by
+# Runner of type hosted even after multiple attempts" instead of failing it. That
+# reddened the nightly macOS 26 validation twice: run 46831175905 (2026-12-02) and
+# run 47101710421 (2026-12-03) both show the validation job cancelled with no
+# steps and no runner beside a green typecheck job, and its only annotations are
+# the acquisition failure and GitHub's own "Due to capacity constraints, jobs
+# targeting macOS arm64 runners may experience longer queue times." notice.
+#
+# This re-runs that workflow's failed jobs, at most three attempts, and only when
+# the cancellation is that shape: every cancelled job never started (no steps)
+# and carries the acquisition annotation, and no job failed or timed out in a
+# step. A real failure, a step timeout and a user cancellation are left red, so
+# a re-run never turns a red build green. The job's own "Record the tested tree"
+# step stamps the attempt it actually ran under, so the evidence stays honest.
+#
+# Runs on a GitHub-hosted Ubuntu runner, not Ubicloud: this must still run when
+# the repository's own runner pool is the thing that is unwell.
+
+on:
+  workflow_run:
+    workflows: ["macOS 26 validation"]
+    types: [completed]
+    branches: [master]
+
+permissions: {}
+
+concurrency:
+  group: macos-requeue-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  requeue:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run the jobs GitHub could not place
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          jobs="repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100"
+          # A job cancelled before it started has no steps; one cancelled at a step
+          # timeout, and one that failed, keeps the run red.
+          unstarted=$(gh api --paginate "$jobs" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0) | .id')
+          if [ -z "$unstarted" ]; then
+            echo "no cancelled job that never started: not a runner-capacity cancellation"; exit 0
+          fi
+          red=$(gh api --paginate "$jobs" \
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')
+          if [ "$red" -ne 0 ]; then
+            echo "$red job(s) failed or timed out in a step: leaving the run red"; exit 0
+          fi
+          for id in $unstarted; do
+            notes=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '[.[].message] | join(" ")')
+            case "$notes" in
+              *"was not acquired by Runner of type hosted"*) ;;
+              *) echo "job $id was cancelled for another reason: leaving the run red"; exit 0 ;;
+            esac
+          done
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "re-run requested for run $RUN_ID (attempt $RUN_ATTEMPT; at most 3 attempts)"

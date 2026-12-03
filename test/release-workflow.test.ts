@@ -280,6 +280,18 @@ describe('release.yml addon_dry_run publishes nothing', () => {
   });
 });
 
+describe('release.yml publishes nothing from a push whose head is not the release commit', () => {
+  const jobs = (load(WORKFLOW) as any).jobs as Record<string, any>;
+
+  test('the version job reports whether the head changed VERSION, and ci-gate skips instead of failing a batched push', () => {
+    expect(jobs.version.steps[0].with['fetch-depth']).toBe(2);
+    const head = (jobs.version.steps as any[]).find(s => s.id === 'head');
+    expect(head.run).toContain('git diff --name-only HEAD^ HEAD -- VERSION');
+    expect(jobs.version.outputs.head_is_release).toBe('${{ steps.head.outputs.head_is_release }}');
+    expect(jobs['ci-gate'].if).toContain("(github.event_name != 'push' || needs.version.outputs.head_is_release == 'true')");
+  });
+});
+
 describe('scripts/changelog-entry.sh', () => {
   const FIXTURE = `# Changelog
 
